@@ -61,6 +61,21 @@
     viewer.style.display = 'block';
   }
 
+  async function getCameraCapabilities(deviceId) {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { deviceId: { exact: deviceId } }
+      });
+      const track = stream.getVideoTracks()[0];
+      const capabilities = track.getCapabilities();
+      stream.getTracks().forEach(t => t.stop());
+      return capabilities;
+    } catch (e) {
+      console.warn('Could not get capabilities for device:', deviceId, e);
+      return null;
+    }
+  }
+
   async function listCameras() {
     const devices = await navigator.mediaDevices.enumerateDevices();
     const cams = devices.filter(d => d.kind === 'videoinput');
@@ -71,14 +86,32 @@
 
     // Build buttons
     listDiv.innerHTML = '';
-    cams.forEach((cam, i) => {
+    for (let i = 0; i < cams.length; i++) {
+      const cam = cams[i];
       const btn = document.createElement('button');
       btn.className = 'cam';
-      // Label may be empty until permission is granted
-      btn.textContent = cam.label || `Camera ${i + 1}`;
+      
+      // Get camera capabilities
+      const capabilities = await getCameraCapabilities(cam.deviceId);
+      let infoText = cam.label || `Camera ${i + 1}`;
+      
+      if (capabilities && capabilities.width && capabilities.height) {
+        const maxWidth = capabilities.width.max || 'unknown';
+        const maxHeight = capabilities.height.max || 'unknown';
+        const minWidth = capabilities.width.min || 'unknown';
+        const minHeight = capabilities.height.min || 'unknown';
+        infoText += `\nMax: ${maxWidth}×${maxHeight}, Min: ${minWidth}×${minHeight}`;
+        
+        if (capabilities.frameRate) {
+          const maxFps = capabilities.frameRate.max || 'unknown';
+          infoText += `, FPS: up to ${maxFps}`;
+        }
+      }
+      
+      btn.innerHTML = infoText.replace(/\n/g, '<br>');
       btn.onclick = () => startCamera(cam.deviceId);
       listDiv.appendChild(btn);
-    });
+    }
   }
 
   async function ensurePermissionAndList() {
@@ -100,9 +133,9 @@
     try {
       // Request high resolution video
       const baseConstraints = {
-        width: { ideal: 1920, min: 1280 },
-        height: { ideal: 1080, min: 720 },
-        frameRate: { ideal: 30, min: 15 }
+        width: { ideal: 1920, min: 1024 },
+        height: { ideal: 1080, min: 768 },
+        frameRate: { ideal: 60, min: 15 }
       };
       
       const constraints = deviceId 
@@ -112,6 +145,13 @@
       currentStream = await navigator.mediaDevices.getUserMedia({ video: constraints, audio: false });
       videoEl.srcObject = currentStream;
       await videoEl.play();
+      
+      // Log detailed camera capabilities and current settings
+      const track = currentStream.getVideoTracks()[0];
+      const capabilities = track.getCapabilities();
+      const settings = track.getSettings();
+      console.log('Camera capabilities:', capabilities);
+      console.log('Current settings:', settings);
     } catch (e) {
       console.error(e);
       showChooser('Failed to start the selected camera. Check permissions and try again.');

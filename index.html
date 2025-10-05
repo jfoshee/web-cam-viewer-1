@@ -1,0 +1,128 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pick a Camera → Fullscreen Preview</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; font: 16px system-ui, sans-serif; }
+  #chooser, #viewer { display: none; height: 100vh; }
+  #chooser { display: grid; place-items: center; padding: 24px; gap: 16px; }
+  #list { width: min(800px, 100%); display: grid; gap: 12px; }
+  button.cam {
+    padding: 14px 16px; border-radius: 12px; border: 1px solid #9993; background: transparent;
+    text-align: left; cursor: pointer;
+  }
+  #viewer { position: relative; background: #000; }
+  video {
+    width: 100vw; height: 100vh; object-fit: cover; background: #000;
+  }
+  #back {
+    position: absolute; inset: 12px auto auto 12px; z-index: 2;
+    padding: 8px 10px; border-radius: 10px; border: 1px solid #fff6; background: #0008; color: #fff;
+  }
+  #msg { text-align: center; opacity: .8; }
+</style>
+
+<section id="chooser">
+  <div id="list">
+    <div id="msg">Requesting camera permission to list devices…</div>
+  </div>
+</section>
+
+<section id="viewer">
+  <button id="back" title="Choose another camera">◀ Back</button>
+  <video id="video" autoplay playsinline muted></video>
+</section>
+
+<script>
+  const chooser = document.getElementById('chooser');
+  const listDiv = document.getElementById('list');
+  const viewer = document.getElementById('viewer');
+  const videoEl = document.getElementById('video');
+  const backBtn = document.getElementById('back');
+
+  let currentStream;
+
+  async function stopStream() {
+    if (currentStream) {
+      currentStream.getTracks().forEach(t => t.stop());
+      currentStream = null;
+    }
+  }
+
+  function showChooser(message) {
+    viewer.style.display = 'none';
+    chooser.style.display = 'grid';
+    if (message) listDiv.innerHTML = `<div id="msg">${message}</div>`;
+  }
+
+  function showViewer() {
+    chooser.style.display = 'none';
+    viewer.style.display = 'block';
+  }
+
+  async function listCameras() {
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    const cams = devices.filter(d => d.kind === 'videoinput');
+    if (!cams.length) {
+      showChooser('No cameras found.');
+      return;
+    }
+
+    // Build buttons
+    listDiv.innerHTML = '';
+    cams.forEach((cam, i) => {
+      const btn = document.createElement('button');
+      btn.className = 'cam';
+      // Label may be empty until permission is granted
+      btn.textContent = cam.label || `Camera ${i + 1}`;
+      btn.onclick = () => startCamera(cam.deviceId);
+      listDiv.appendChild(btn);
+    });
+  }
+
+  async function ensurePermissionAndList() {
+    showChooser('Requesting camera permission to list devices…');
+    try {
+      // Prompt once so labels are available; immediately stop preview stream.
+      const tmp = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+      tmp.getTracks().forEach(t => t.stop());
+    } catch (e) {
+      // If denied, we can still try to list (labels may be blank)
+      console.warn('Permission not granted yet:', e);
+    }
+    await listCameras();
+  }
+
+  async function startCamera(deviceId) {
+    await stopStream();
+    showViewer();
+    try {
+      const constraints = deviceId ? { deviceId: { exact: deviceId } } : true;
+      currentStream = await navigator.mediaDevices.getUserMedia({ video: constraints, audio: false });
+      videoEl.srcObject = currentStream;
+      await videoEl.play();
+    } catch (e) {
+      console.error(e);
+      showChooser('Failed to start the selected camera. Check permissions and try again.');
+      await ensurePermissionAndList();
+    }
+  }
+
+  backBtn.addEventListener('click', async () => {
+    await stopStream();
+    await ensurePermissionAndList();
+  });
+
+  // Update list if devices change (e.g., plug/unplug cameras)
+  if (navigator.mediaDevices && 'ondevicechange' in navigator.mediaDevices) {
+    navigator.mediaDevices.ondevicechange = () => ensurePermissionAndList();
+  }
+
+  // Init
+  if (!navigator.mediaDevices?.getUserMedia) {
+    showChooser('This browser does not support camera access (MediaDevices.getUserMedia).');
+  } else {
+    ensurePermissionAndList();
+  }
+</script>
